@@ -16,9 +16,10 @@ class AgyBridge:
     def __init__(self, effort: str = "low"):
         self.effort = effort
 
-    def ask(self, prompt: str, timeout_seconds: int = 45) -> Optional[str]:
+    def ask(self, prompt: str, timeout_seconds: Optional[int] = None) -> Optional[str]:
         """
         Runs non-interactive `agy -p` prompt and captures text output.
+        Waits until the command completes or fails explicitly unless timeout_seconds is set.
         """
         try:
             cmd = ["agy", "-p", prompt, "--effort", self.effort]
@@ -60,7 +61,7 @@ class AgyBridge:
         candidate_summary: str,
         company: str = "",
         location: str = "",
-        timeout_seconds: int = 35,
+        timeout_seconds: int = 90,
     ) -> Optional[dict]:
         """
         Uses agy to perform nuanced role evaluation matching the full JD against candidate profile.

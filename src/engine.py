@@ -3,6 +3,7 @@ Core Job Applier Engine.
 Orchestrates job discovery, deduplication, filtering, pitch generation,
 auto-application, action flagging, and daily audit reporting.
 """
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 import logging
 from pathlib import Path
@@ -117,23 +118,35 @@ class JobApplierEngine:
             if recovered > 0:
                 sweep_stats["applied"] += recovered
 
+        # Pre-evaluate unknown jobs in parallel (AgyBridge CLI calls are I/O-bound and thread-safe)
+        unknown_jobs = []
         for raw_job in discovered:
-            job_id = raw_job.job_id
-            if self.state_mgr.is_known(job_id, url=raw_job.url):
+            if self.state_mgr.is_known(raw_job.job_id, url=raw_job.url):
                 sweep_stats["skipped_known"] += 1
-                continue
+            else:
+                unknown_jobs.append(raw_job)
 
-            # Evaluate with Matcher
-            eval_res = self.matcher.evaluate_job(
-                title=raw_job.title,
-                description=raw_job.description,
-                location=raw_job.location,
-                salary_str=raw_job.salary,
-                external_url=raw_job.external_url,
-                has_custom_questions=raw_job.has_custom_screening,
-                company=raw_job.company,
-                platform=raw_job.platform,
-            )
+        eval_results = {}
+        if unknown_jobs:
+            def _eval_one(job):
+                return job.job_id, self.matcher.evaluate_job(
+                    title=job.title,
+                    description=job.description,
+                    location=job.location,
+                    salary_str=job.salary,
+                    external_url=job.external_url,
+                    has_custom_questions=job.has_custom_screening,
+                    company=job.company,
+                    platform=job.platform,
+                )
+
+            with ThreadPoolExecutor(max_workers=min(4, len(unknown_jobs))) as executor:
+                for job_id, res in executor.map(_eval_one, unknown_jobs):
+                    eval_results[job_id] = res
+
+        for raw_job in unknown_jobs:
+            job_id = raw_job.job_id
+            eval_res = eval_results[job_id]
 
             now_str = datetime.now().isoformat()
 
