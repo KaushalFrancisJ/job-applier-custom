@@ -374,7 +374,6 @@ class JobMatcher:
                     candidate_summary=self.candidate_summary,
                     company=company,
                     location=location,
-                    timeout_seconds=90,
                 )
                 if agy_eval:
                     if not agy_eval.get("is_match", True):
@@ -487,7 +486,7 @@ class JobMatcher:
                     f"Connect your actual project experience directly to their specific product/mission, cite the +40% metric or MCP repo, "
                     f"and keep it under 65 words. No placeholders."
                 )
-                bespoke = self.agy.ask(prompt, timeout_seconds=90)
+                bespoke = self.agy.ask(prompt)
                 if bespoke and len(bespoke) > 40 and not bespoke.startswith("Error"):
                     return sanitize_unicode(bespoke)
             except Exception as e:

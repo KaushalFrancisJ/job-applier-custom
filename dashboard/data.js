@@ -16724,5 +16724,35 @@ window.INITIAL_APPLICATIONS_DATA = {
     "action_notes": "Excluded high executive/tiered role: matched 'vice president' in title ('Senior AI Applications Developer - Assistant Vice President').",
     "match_score": 20.0,
     "external_url": ""
+  },
+  "560f95bfc7ad74e5": {
+    "job_id": "560f95bfc7ad74e5",
+    "title": "Agentic AI Software Engineer",
+    "company": "CBRE",
+    "location": "Hyderabad",
+    "salary": "Competitive",
+    "url": "https://www.hirist.tech/j/cbre-agentic-ai-software-engineer-1688777",
+    "platform": "hirist",
+    "status": "APPLIED",
+    "applied_at": "2026-12-09T17:46:04.056143",
+    "pitch_note": "Hi CBRE team, I'm excited to bring my Python and Agentic AI experience to your commercial real estate platforms. At Payday Suite, I improved enterprise RAG accuracy by 40% using AWS Bedrock Titan and PgVector, and I recently built an open-source NVIDIA NIM coding agent with MCP (github.com/KaushalFrancisJ/Coding-agent-nvidia). I'd love to help CBRE scale reliable, production-ready AI agents.",
+    "action_notes": "Submitted live via browser with customized pitch and resume.",
+    "match_score": 78.5,
+    "external_url": ""
+  },
+  "9c1ba594ce946619": {
+    "job_id": "9c1ba594ce946619",
+    "title": "Software Development Engineer II - Backend Development",
+    "company": "AppsForBharat",
+    "location": "Bangalore",
+    "salary": "Competitive",
+    "url": "https://www.hirist.tech/j/appsforbharat-software-development-engineer-ii-backend-development-1688780",
+    "platform": "hirist",
+    "status": "APPLIED",
+    "applied_at": "2026-12-09T17:46:15.246560",
+    "pitch_note": "Hi AppsForBharat team, I'm excited to apply for the SDE II Backend role to help scale Sri Mandir's devotional platform. At Payday Suite, I boosted enterprise RAG accuracy by 40% with AWS Bedrock Titan and PgVector, and built the production HabitFlow API using Redis and Docker. I'd love to bring my Python and distributed systems experience to your backend team.",
+    "action_notes": "Submitted live via browser with customized pitch and resume.",
+    "match_score": 78.0,
+    "external_url": ""
   }
 };
