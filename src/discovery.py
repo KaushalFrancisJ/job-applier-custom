@@ -954,14 +954,17 @@ class JobDiscoveryEngine:
 
                 raw_cards = page.locator("main div[data-display-contents='true'] p span[aria-hidden='true']").evaluate_all(
                     """spans => spans.map(span => {
-                        const card = span.closest("div[data-display-contents='true']") || span.parentElement?.parentElement?.parentElement;
+                        const card = span.parentElement?.parentElement?.parentElement || span.closest("li") || span.closest("div[data-display-contents='true']");
                         const ps = card ? Array.from(card.querySelectorAll("p")).map(p => (p.innerText || "").trim()).filter(Boolean) : [];
-                        const link = card ? card.querySelector("a[href*='/jobs/view/'], a[href*='currentJobId=']") : null;
+                        const link = span.closest("a") || (card ? card.querySelector("a[href*='/jobs/view/'], a[href*='currentJobId='], a[href]") : null);
+                        const idHost = span.closest("[data-job-id], [data-occludable-job-id], [data-entity-urn]") || (card ? card.querySelector("[data-job-id], [data-occludable-job-id], [data-entity-urn]") : null);
+                        const dataId = idHost ? (idHost.getAttribute("data-job-id") || idHost.getAttribute("data-occludable-job-id") || idHost.getAttribute("data-entity-urn") || "") : "";
                         return {
                             titleRaw: (span.innerText || "").trim(),
                             lines: ps,
                             cardText: card ? (card.innerText || "").toLowerCase() : "",
-                            href: link ? (link.getAttribute("href") || "") : ""
+                            href: link ? (link.getAttribute("href") || "") : "",
+                            dataId: dataId
                         };
                     })"""
                 )
@@ -1007,7 +1010,8 @@ class JobDiscoveryEngine:
                                 continue
 
                             href_attr = card.get("href", "")
-                            m = re.search(r"(?:currentJobId=|/jobs/view/)(\d+)", href_attr)
+                            data_id = card.get("dataId", "")
+                            m = re.search(r"(?:currentJobId=|/jobs/view/|jobPosting:)(\d+)", f"{href_attr} {data_id}") or re.search(r"\b(\d{8,12})\b", f"{href_attr} {data_id}")
                             job_id_num = m.group(1) if m else ""
                             if not job_id_num:
                                 continue
@@ -1096,7 +1100,7 @@ class JobDiscoveryEngine:
                         except Exception:
                             pass
 
-                print(f"  📄 [LinkedIn] {len(unexplored_linkedin)} unexplored collected ({known_count_linkedin} already seen).")
+                print(f"  📄 [LinkedIn] {len(raw_cards)} cards scanned → {len(unexplored_linkedin)} unexplored collected ({known_count_linkedin} already seen).")
                 extra_jobs.extend(unexplored_linkedin)
             except Exception as e:
                 logger.warning(f"[Discovery] Dynamic LinkedIn sweep warning: {e}")
