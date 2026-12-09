@@ -952,180 +952,149 @@ class JobDiscoveryEngine:
                 except Exception as nav_e:
                     logger.warning(f"[Discovery] LinkedIn navigation warning: {nav_e}")
 
-                title_spans = page.locator("main div[data-display-contents='true'] p span[aria-hidden='true']").all()
+                raw_cards = page.locator("main div[data-display-contents='true'] p span[aria-hidden='true']").evaluate_all(
+                    """spans => spans.map(span => {
+                        const card = span.closest("div[data-display-contents='true']") || span.parentElement?.parentElement?.parentElement;
+                        const ps = card ? Array.from(card.querySelectorAll("p")).map(p => (p.innerText || "").trim()).filter(Boolean) : [];
+                        const link = card ? card.querySelector("a[href*='/jobs/view/'], a[href*='currentJobId=']") : null;
+                        return {
+                            titleRaw: (span.innerText || "").trim(),
+                            lines: ps,
+                            cardText: card ? (card.innerText || "").toLowerCase() : "",
+                            href: link ? (link.getAttribute("href") || "") : ""
+                        };
+                    })"""
+                )
                 linkedin_start = time.time()
+                d_page = None
+                jd_selectors = (
+                    "#job-details, article.jobs-description__container, "
+                    "div.jobs-description-content__text, div.jobs-box__html-content, "
+                    ".jobs-description__content, .show-more-less-html__markup, "
+                    "[data-testid='expandable-text-box'], div[data-view-name='job-details']"
+                )
 
-                for span in title_spans:
-                    if time.time() - linkedin_start > 180:
-                        print("  ⏱️ [LinkedIn] Discovery time cap reached (180s). Moving on.")
-                        break
-                    try:
-                        title_raw = span.inner_text(timeout=3000).strip()
-                        if not title_raw or any(k in title_raw.lower() for k in ["results", "filter", "how promoted"]):
-                            continue
-
-                        # Extract company and location from the card's text lines
-                        card_container = span.locator("xpath=../../..")
-                        p_tags = card_container.locator("p").all()
-                        lines = []
-                        for p in p_tags:
-                            t = p.inner_text(timeout=2000).strip()
-                            if t:
-                                lines.append(t)
-
-                        raw_title = lines[0].split("\n")[0].strip() if len(lines) > 0 else title_raw
-                        title = re.sub(r"\(Verified job\)", "", raw_title).strip()
-                        company = lines[1].strip() if len(lines) > 1 else "LinkedIn Company"
-                        location = lines[2].strip() if len(lines) > 2 else "India"
-
-                        # Check card text early for expired/closed listing indicator
-                        card_raw_text = card_container.inner_text(timeout=3000).lower()
-                        if any(c_msg in card_raw_text for c_msg in ["no longer accepting applications", "applications are closed", "job is closed"]):
-                            continue
-
-                        # Early skip: discard executive-level or tech mismatch titles (keep 'Senior' as 2-3 YOE can qualify)
-                        title_lower = title.lower()
-                        early_skip_keywords = [
-                            "principal", "staff", "architect", "director", "head of",
-                            "vp", "chief", "java", "angular", "c++", ".net", "dotnet", "c#", "php",
-                            "golang", "rust", "ruby", "rails", "scala", "salesforce"
-                        ]
-                        if any(re.search(rf"\b{re.escape(k)}\b", title_lower) for k in early_skip_keywords):
-                            continue
-                        if re.search(r"\bgo\s+(?:developer|engineer|backend|programmer)\b", title_lower) or re.search(r"\b(?:backend|software)\s+engineer\s+-\s+go\b", title_lower):
-                            continue
-
-                        # Determine direct job URL and ID from card link or currentJobId
-                        card_link = card_container.locator("a[href*='/jobs/view/'], a[href*='currentJobId=']").first
-                        href_attr = ""
-                        try:
-                            if card_link.is_visible(timeout=500):
-                                href_attr = card_link.get_attribute("href", timeout=2000) or ""
-                        except Exception:
-                            pass
-
-                        # Click card to populate currentJobId / right pane
-                        try:
-                            if href_attr:
-                                card_link.click(timeout=3000)
-                            else:
-                                span.click(timeout=3000)
-                        except Exception:
-                            span.click(timeout=3000)
-                        page.wait_for_timeout(1000)
-
-                        # Guard: if clicking navigated the main page away from search results, stop loop cleanly
-                        if "/jobs/search" not in page.url:
-                            print("  ⚠️ [LinkedIn] Main page navigated away from search results. Stopping LinkedIn loop cleanly.")
+                try:
+                    for card in raw_cards:
+                        if time.time() - linkedin_start > 180:
+                            print("  ⏱️ [LinkedIn] Discovery time cap reached (180s). Moving on.")
                             break
-
-                        # Determine direct URL
-                        m = re.search(r"(?:currentJobId=|/jobs/view/)(\d+)", href_attr or page.url)
-                        job_id_num = m.group(1) if m else ""
-                        direct_url = f"https://www.linkedin.com/jobs/view/{job_id_num}/" if job_id_num else page.url
-                        clean_url = direct_url.split("?")[0]
-
-                        if clean_url in seen_urls_linkedin:
-                            continue
-                        seen_urls_linkedin.add(clean_url)
-
-                        # Check if right pane indicates expired/closed applications
                         try:
-                            top_card = page.locator(".jobs-details-top-card, .jobs-unified-top-card").first
-                            if top_card.is_visible(timeout=800):
-                                top_card_txt = top_card.inner_text(timeout=2000).lower()
-                                if any(c_msg in top_card_txt for c_msg in ["no longer accepting applications", "applications are closed"]):
-                                    continue
-                        except Exception:
-                            pass
+                            title_raw = card.get("titleRaw", "")
+                            if not title_raw or any(k in title_raw.lower() for k in ["results", "filter", "how promoted"]):
+                                continue
 
-                        # Expand 'See more' if present on right pane
-                        try:
-                            see_more_btn = page.locator("button.jobs-description__footer-button, button[aria-label*='Show more'], button[aria-label*='See more']").first
-                            if see_more_btn.is_visible(timeout=800):
-                                see_more_btn.click(timeout=2000)
-                                page.wait_for_timeout(300)
-                        except Exception:
-                            pass
+                            lines = card.get("lines") or []
+                            raw_title = lines[0].split("\n")[0].strip() if len(lines) > 0 else title_raw
+                            title = re.sub(r"\(Verified job\)", "", raw_title).strip()
+                            company = lines[1].strip() if len(lines) > 1 else "LinkedIn Company"
+                            location = lines[2].strip() if len(lines) > 2 else "India"
 
-                        # Attempt to extract full JD text from right pane
-                        desc_text = f"{title} at {company} ({location}) on LinkedIn."
-                        jd_extracted = False
-                        jd_selectors = (
-                            "#job-details, article.jobs-description__container, "
-                            "div.jobs-description-content__text, div.jobs-box__html-content, "
-                            ".jobs-description__content, .show-more-less-html__markup, "
-                            "[data-testid='expandable-text-box'], div[data-view-name='job-details']"
-                        )
-                        try:
-                            desc_elem = page.locator(jd_selectors).first
-                            if desc_elem.is_visible(timeout=2500):
-                                extracted_txt = desc_elem.inner_text().strip()
-                                if len(extracted_txt) > 80:
-                                    desc_text = extracted_txt
-                                    jd_extracted = True
-                        except Exception:
-                            pass
+                            card_raw_text = card.get("cardText", "")
+                            if any(c_msg in card_raw_text for c_msg in ["no longer accepting applications", "applications are closed", "job is closed"]):
+                                continue
 
-                        # Robust Fallback: If description text was not loaded from the pane, load direct URL in tab
-                        if not jd_extracted and job_id_num:
-                            d_page = None
-                            try:
+                            # Early skip: discard executive-level or tech mismatch titles (keep 'Senior' as 2-3 YOE can qualify)
+                            title_lower = title.lower()
+                            early_skip_keywords = [
+                                "principal", "staff", "architect", "director", "head of",
+                                "vp", "chief", "java", "angular", "c++", ".net", "dotnet", "c#", "php",
+                                "golang", "rust", "ruby", "rails", "scala", "salesforce"
+                            ]
+                            if any(re.search(rf"\b{re.escape(k)}\b", title_lower) for k in early_skip_keywords):
+                                continue
+                            if re.search(r"\bgo\s+(?:developer|engineer|backend|programmer)\b", title_lower) or re.search(r"\b(?:backend|software)\s+engineer\s+-\s+go\b", title_lower):
+                                continue
+
+                            href_attr = card.get("href", "")
+                            m = re.search(r"(?:currentJobId=|/jobs/view/)(\d+)", href_attr)
+                            job_id_num = m.group(1) if m else ""
+                            if not job_id_num:
+                                continue
+
+                            clean_url = f"https://www.linkedin.com/jobs/view/{job_id_num}/"
+                            if clean_url in seen_urls_linkedin:
+                                continue
+                            seen_urls_linkedin.add(clean_url)
+
+                            job_id = hashlib.sha256(f"linkedin:{title}:{company}".encode()).hexdigest()[:16]
+                            if is_known_job(job_id, clean_url):
+                                known_count_linkedin += 1
+                                continue
+
+                            # Fetch full JD on a single reusable detail page
+                            desc_text = f"{title} at {company} ({location}) on LinkedIn."
+                            jd_extracted = False
+                            if d_page is None:
                                 d_page = context.new_page()
+
+                            try:
                                 d_page.goto(clean_url, wait_until="domcontentloaded", timeout=15000)
-                                d_page.wait_for_timeout(2000)
+                                try:
+                                    d_page.locator(jd_selectors).first.wait_for(state="visible", timeout=5000)
+                                except Exception:
+                                    d_page.wait_for_timeout(1500)
+
+                                # Check if listing is closed on detail page
+                                try:
+                                    top_card = d_page.locator(".jobs-details-top-card, .jobs-unified-top-card").first
+                                    if top_card.is_visible(timeout=800):
+                                        top_card_txt = top_card.inner_text(timeout=2000).lower()
+                                        if any(c_msg in top_card_txt for c_msg in ["no longer accepting applications", "applications are closed"]):
+                                            continue
+                                except Exception:
+                                    pass
+
+                                # Expand 'See more' if present
                                 try:
                                     d_more = d_page.locator("button.jobs-description__footer-button, button[aria-label*='Show more'], button[aria-label*='See more']").first
                                     if d_more.is_visible(timeout=800):
-                                        d_more.click()
+                                        d_more.click(timeout=2000)
                                         d_page.wait_for_timeout(300)
                                 except Exception:
                                     pass
+
                                 d_elem = d_page.locator(jd_selectors).first
-                                if d_elem.is_visible(timeout=3000):
-                                    d_txt = d_elem.inner_text().strip()
+                                if d_elem.is_visible(timeout=2000):
+                                    d_txt = d_elem.inner_text(timeout=3000).strip()
                                     if len(d_txt) > 80:
                                         desc_text = d_txt
                                         jd_extracted = True
+
                                 if not jd_extracted:
                                     main_elem = d_page.locator("main").first
                                     if main_elem.is_visible(timeout=1500):
-                                        main_txt = main_elem.inner_text().strip()
+                                        main_txt = main_elem.inner_text(timeout=3000).strip()
                                         if len(main_txt) > 150:
                                             desc_text = main_txt
                                             jd_extracted = True
                             except Exception:
                                 pass
-                            finally:
-                                if d_page:
-                                    try:
-                                        d_page.close()
-                                    except Exception:
-                                        pass
 
-                        job_id = hashlib.sha256(f"linkedin:{title}:{company}".encode()).hexdigest()[:16]
-                        if is_known_job(job_id, clean_url):
-                            known_count_linkedin += 1
+                            unexplored_linkedin.append({
+                                "platform": "linkedin",
+                                "title": title,
+                                "company": company,
+                                "location": location,
+                                "salary": "Competitive",
+                                "description": desc_text,
+                                "url": clean_url,
+                                "is_easy_apply": False,
+                                "external_url": clean_url,
+                                "has_custom_screening": True,  # Ensures it's routed to ACTION_REQUIRED Smart Shortlist!
+                            })
+
+                            if len(unexplored_linkedin) >= target_quota:
+                                print(f"  🎯 [LinkedIn] Target unexplored quota reached ({len(unexplored_linkedin)} >= {target_quota}). Done with LinkedIn.")
+                                break
+                        except Exception:
                             continue
-
-                        unexplored_linkedin.append({
-                            "platform": "linkedin",
-                            "title": title,
-                            "company": company,
-                            "location": location,
-                            "salary": "Competitive",
-                            "description": desc_text,
-                            "url": clean_url,
-                            "is_easy_apply": False,
-                            "external_url": clean_url,
-                            "has_custom_screening": True,  # Ensures it's routed to ACTION_REQUIRED Smart Shortlist!
-                        })
-
-                        if len(unexplored_linkedin) >= target_quota:
-                            print(f"  🎯 [LinkedIn] Target unexplored quota reached ({len(unexplored_linkedin)} >= {target_quota}). Done with LinkedIn.")
-                            break
-                    except Exception:
-                        continue
+                finally:
+                    if d_page is not None:
+                        try:
+                            d_page.close()
+                        except Exception:
+                            pass
 
                 print(f"  📄 [LinkedIn] {len(unexplored_linkedin)} unexplored collected ({known_count_linkedin} already seen).")
                 extra_jobs.extend(unexplored_linkedin)
