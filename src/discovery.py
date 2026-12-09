@@ -952,17 +952,25 @@ class JobDiscoveryEngine:
                     logger.warning(f"[Discovery] LinkedIn navigation warning: {nav_e}")
 
                 title_spans = page.locator("main div[data-display-contents='true'] p span[aria-hidden='true']").all()
+                linkedin_start = time.time()
 
                 for span in title_spans:
+                    if time.time() - linkedin_start > 180:
+                        print("  ⏱️ [LinkedIn] Discovery time cap reached (180s). Moving on.")
+                        break
                     try:
-                        title_raw = span.inner_text().strip()
+                        title_raw = span.inner_text(timeout=3000).strip()
                         if not title_raw or any(k in title_raw.lower() for k in ["results", "filter", "how promoted"]):
                             continue
 
                         # Extract company and location from the card's text lines
                         card_container = span.locator("xpath=../../..")
                         p_tags = card_container.locator("p").all()
-                        lines = [p.inner_text().strip() for p in p_tags if p.inner_text().strip()]
+                        lines = []
+                        for p in p_tags:
+                            t = p.inner_text(timeout=2000).strip()
+                            if t:
+                                lines.append(t)
 
                         raw_title = lines[0].split("\n")[0].strip() if len(lines) > 0 else title_raw
                         title = re.sub(r"\(Verified job\)", "", raw_title).strip()
@@ -970,7 +978,7 @@ class JobDiscoveryEngine:
                         location = lines[2].strip() if len(lines) > 2 else "India"
 
                         # Check card text early for expired/closed listing indicator
-                        card_raw_text = card_container.inner_text().lower()
+                        card_raw_text = card_container.inner_text(timeout=3000).lower()
                         if any(c_msg in card_raw_text for c_msg in ["no longer accepting applications", "applications are closed", "job is closed"]):
                             continue
 
@@ -991,19 +999,24 @@ class JobDiscoveryEngine:
                         href_attr = ""
                         try:
                             if card_link.is_visible(timeout=500):
-                                href_attr = card_link.get_attribute("href") or ""
+                                href_attr = card_link.get_attribute("href", timeout=2000) or ""
                         except Exception:
                             pass
 
                         # Click card to populate currentJobId / right pane
                         try:
                             if href_attr:
-                                card_link.click()
+                                card_link.click(timeout=3000)
                             else:
-                                span.click()
+                                span.click(timeout=3000)
                         except Exception:
-                            span.click()
+                            span.click(timeout=3000)
                         page.wait_for_timeout(1000)
+
+                        # Guard: if clicking navigated the main page away from search results, stop loop cleanly
+                        if "/jobs/search" not in page.url:
+                            print("  ⚠️ [LinkedIn] Main page navigated away from search results. Stopping LinkedIn loop cleanly.")
+                            break
 
                         # Determine direct URL
                         m = re.search(r"(?:currentJobId=|/jobs/view/)(\d+)", href_attr or page.url)
@@ -1019,7 +1032,7 @@ class JobDiscoveryEngine:
                         try:
                             top_card = page.locator(".jobs-details-top-card, .jobs-unified-top-card").first
                             if top_card.is_visible(timeout=800):
-                                top_card_txt = top_card.inner_text().lower()
+                                top_card_txt = top_card.inner_text(timeout=2000).lower()
                                 if any(c_msg in top_card_txt for c_msg in ["no longer accepting applications", "applications are closed"]):
                                     continue
                         except Exception:
@@ -1029,35 +1042,65 @@ class JobDiscoveryEngine:
                         try:
                             see_more_btn = page.locator("button.jobs-description__footer-button, button[aria-label*='Show more'], button[aria-label*='See more']").first
                             if see_more_btn.is_visible(timeout=800):
-                                see_more_btn.click()
+                                see_more_btn.click(timeout=2000)
                                 page.wait_for_timeout(300)
                         except Exception:
                             pass
 
                         # Attempt to extract full JD text from right pane
                         desc_text = f"{title} at {company} ({location}) on LinkedIn."
+                        jd_extracted = False
+                        jd_selectors = (
+                            "#job-details, article.jobs-description__container, "
+                            "div.jobs-description-content__text, div.jobs-box__html-content, "
+                            ".jobs-description__content, .show-more-less-html__markup, "
+                            "[data-testid='expandable-text-box'], div[data-view-name='job-details']"
+                        )
                         try:
-                            desc_elem = page.locator("#job-details, article.jobs-description__container, div.jobs-description-content__text, div.jobs-box__html-content, .jobs-description__content").first
+                            desc_elem = page.locator(jd_selectors).first
                             if desc_elem.is_visible(timeout=2500):
                                 extracted_txt = desc_elem.inner_text().strip()
-                                if len(extracted_txt) > 60:
+                                if len(extracted_txt) > 80:
                                     desc_text = extracted_txt
+                                    jd_extracted = True
                         except Exception:
                             pass
 
                         # Robust Fallback: If description text was not loaded from the pane, load direct URL in tab
-                        if len(desc_text) < 100 and job_id_num:
+                        if not jd_extracted and job_id_num:
+                            d_page = None
                             try:
                                 d_page = context.new_page()
-                                d_page.goto(clean_url, wait_until="domcontentloaded", timeout=12000)
-                                d_elem = d_page.locator("#job-details, article.jobs-description__container, .show-more-less-html__markup, .jobs-description__content").first
+                                d_page.goto(clean_url, wait_until="domcontentloaded", timeout=15000)
+                                d_page.wait_for_timeout(2000)
+                                try:
+                                    d_more = d_page.locator("button.jobs-description__footer-button, button[aria-label*='Show more'], button[aria-label*='See more']").first
+                                    if d_more.is_visible(timeout=800):
+                                        d_more.click()
+                                        d_page.wait_for_timeout(300)
+                                except Exception:
+                                    pass
+                                d_elem = d_page.locator(jd_selectors).first
                                 if d_elem.is_visible(timeout=3000):
                                     d_txt = d_elem.inner_text().strip()
                                     if len(d_txt) > 80:
                                         desc_text = d_txt
-                                d_page.close()
+                                        jd_extracted = True
+                                if not jd_extracted:
+                                    main_elem = d_page.locator("main").first
+                                    if main_elem.is_visible(timeout=1500):
+                                        main_txt = main_elem.inner_text().strip()
+                                        if len(main_txt) > 150:
+                                            desc_text = main_txt
+                                            jd_extracted = True
                             except Exception:
                                 pass
+                            finally:
+                                if d_page:
+                                    try:
+                                        d_page.close()
+                                    except Exception:
+                                        pass
 
                         job_id = hashlib.sha256(f"linkedin:{title}:{company}".encode()).hexdigest()[:16]
                         if is_known_job(job_id, clean_url):
