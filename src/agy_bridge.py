@@ -61,7 +61,7 @@ class AgyBridge:
         candidate_summary: str,
         company: str = "",
         location: str = "",
-        timeout_seconds: int = 90,
+        timeout_seconds: Optional[int] = None,
     ) -> Optional[dict]:
         """
         Uses agy to perform nuanced role evaluation matching the full JD against candidate profile.
@@ -98,9 +98,11 @@ class AgyBridge:
                 clean = clean.split("```")[1].split("```")[0].strip()
             data = json.loads(clean)
             if "is_match" in data and "score" in data:
+                score = float(data["score"])
+                print(f"🤖 agybridge for {title} successfully obtained, {score:.0f}% suitable")
                 return {
                     "is_match": bool(data["is_match"]),
-                    "score": float(data["score"]),
+                    "score": score,
                     "reason": str(data.get("reason", "")).strip(),
                 }
             return None

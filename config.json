@@ -105,8 +105,8 @@
       "end": "19:00",
       "timezone": "Asia/Kolkata"
     },
-    "interval_minutes": 30,
-    "jitter_minutes": 5,
+    "interval_minutes": 10,
+    "jitter_minutes": 2,
     "max_daily_applications_per_platform": 25,
     "discovery": {
       "target_unexplored_per_platform": 12,
